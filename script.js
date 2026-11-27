@@ -481,11 +481,22 @@ function ordinalSuffix(n) {
 // ── Manila date helpers for envelope gating ─────────────────
 function parseMonthsaryDate(dateStr) {
   const MONTHS = { January:0, February:1, March:2, April:3, May:4, June:5, July:6, August:7, September:8, October:9, November:10, December:11 };
-  const m = String(dateStr).match(/([A-Za-z]+)\s+(\d{1,2}),\s*(\d{4})/);
+  const m = String(dateStr).match(/^([A-Za-z]+)\s+(\d{1,2}),\s*(\d{4})$/);
   if (!m) return null;
   const month = MONTHS[m[1]];
   if (month === undefined) return null;
-  return new Date(Date.UTC(parseInt(m[3], 10), month, parseInt(m[2], 10), 0, 0, 0));
+  const year = parseInt(m[3], 10);
+  const day = parseInt(m[2], 10);
+  const parsed = new Date(Date.UTC(year, month, day, 0, 0, 0) - 8 * 60 * 60 * 1000);
+  const calendarDate = new Date(parsed.getTime() + 8 * 60 * 60 * 1000);
+  if (
+    calendarDate.getUTCFullYear() !== year
+    || calendarDate.getUTCMonth() !== month
+    || calendarDate.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return parsed;
 }
 
 function getUnlockDate(num) {
@@ -506,7 +517,7 @@ function getAllMonthsaryMessages() {
 
 function getManilaTodayMidnightUtc() {
   const now = getManilaNow();
-  return new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0));
+  return new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0) - 8 * 60 * 60 * 1000);
 }
 
 function getMonthsaryMessageSignature(msg) {
@@ -546,7 +557,7 @@ function initMonthsary() {
   const todayMidnight = getManilaTodayMidnightUtc();
   const allMessages   = getAllMonthsaryMessages();
   const visibleMessages = allMessages.filter(msg => {
-    const d = parseMonthsaryDate(msg.date) || getUnlockDate(msg.num);
+    const d = parseMonthsaryDate(msg.date);
     return d && d.getTime() <= todayMidnight.getTime();
   });
   const newestMessageNum = visibleMessages.length
@@ -555,7 +566,7 @@ function initMonthsary() {
   const today = getManilaNow();
   const arrivalMessage = today.getDate() === 14
     ? [...visibleMessages].reverse().find(msg => {
-      const unlockDate = parseMonthsaryDate(msg.date) || getUnlockDate(msg.num);
+      const unlockDate = parseMonthsaryDate(msg.date);
       return unlockDate?.getTime() === todayMidnight.getTime();
     })
     : null;
@@ -1482,27 +1493,53 @@ function renderSecretLettersList() {
 
   if (countEl) countEl.textContent = all.length;
 
-  listEl.innerHTML = '';
+  listEl.replaceChildren();
   all.forEach(msg => {
-    const unlockDate = parseMonthsaryDate(msg.date) || getUnlockDate(msg.num);
+    const unlockDate = parseMonthsaryDate(msg.date);
     const isUnlocked = unlockDate && unlockDate.getTime() <= todayMidnight.getTime();
     const isCustom = customNums.has(msg.num);
 
     const item = document.createElement('div');
     item.className = 'secret-letter-item';
-    item.innerHTML = `
-      <div class="secret-letter-meta">
-        <span class="secret-letter-title">${ordinalSuffix(msg.num)} Monthsary &mdash; ${msg.label}</span>
-        <span class="secret-letter-status ${isUnlocked ? 'active' : ''}">
-          ${isUnlocked ? '&#10003; Active & Unlocked' : '&#128274; Unlocks on ' + msg.date}
-          ${isCustom ? ' (Custom)' : ' (Base)'}
-        </span>
-      </div>
-      <div class="secret-letter-actions">
-        <button type="button" class="secret-item-btn" onclick="editSecretLetter(${msg.num})">Edit</button>
-        ${isCustom ? `<button type="button" class="secret-item-btn del" onclick="deleteSecretLetter(${msg.num})">Delete</button>` : ''}
-      </div>
-    `;
+
+    const meta = document.createElement('div');
+    meta.className = 'secret-letter-meta';
+
+    const title = document.createElement('span');
+    title.className = 'secret-letter-title';
+    title.textContent = `${ordinalSuffix(msg.num)} Monthsary — ${msg.label}`;
+
+    const status = document.createElement('span');
+    status.className = `secret-letter-status ${isUnlocked ? 'active' : ''}`;
+    status.textContent = isUnlocked
+      ? '✓ Active & Unlocked'
+      : `🔒 Unlocks on ${msg.date}`;
+    status.textContent += isCustom ? ' (Custom)' : ' (Base)';
+
+    meta.appendChild(title);
+    meta.appendChild(status);
+
+    const actions = document.createElement('div');
+    actions.className = 'secret-letter-actions';
+
+    const editButton = document.createElement('button');
+    editButton.type = 'button';
+    editButton.className = 'secret-item-btn';
+    editButton.textContent = 'Edit';
+    editButton.addEventListener('click', () => editSecretLetter(msg.num));
+    actions.appendChild(editButton);
+
+    if (isCustom) {
+      const deleteButton = document.createElement('button');
+      deleteButton.type = 'button';
+      deleteButton.className = 'secret-item-btn del';
+      deleteButton.textContent = 'Delete';
+      deleteButton.addEventListener('click', () => deleteSecretLetter(msg.num));
+      actions.appendChild(deleteButton);
+    }
+
+    item.appendChild(meta);
+    item.appendChild(actions);
     listEl.appendChild(item);
   });
 }
@@ -1521,13 +1558,21 @@ function editSecretLetter(num) {
 
 async function deleteSecretLetter(num) {
   if (!confirm(`Delete custom letter for ${ordinalSuffix(num)} Monthsary?`)) return;
-  const custom = customMonthsaryMessages.filter(m => m.num !== num);
-  if (!await syncToCloud(custom)) return;
-  customMonthsaryMessages = custom;
-  initMonthsary();
-  initMonthsaryWalk();
-  renderSecretLettersList();
-  showSecretToast(`Deleted ${ordinalSuffix(num)} Monthsary.`);
+
+  try {
+    await getFirebaseVault().deleteMessage(num);
+
+    customMonthsaryMessages = customMonthsaryMessages.filter(
+      message => message.num !== num,
+    );
+    initMonthsary();
+    initMonthsaryWalk();
+    renderSecretLettersList();
+    showSecretToast(`Deleted ${ordinalSuffix(num)} Monthsary.`);
+  } catch (error) {
+    console.error('Failed to delete monthsary:', error);
+    showSecretToast(error.message || 'Failed to delete letter. Please try again.', true);
+  }
 }
 
 function getFirebaseVault() {
@@ -1537,13 +1582,96 @@ function getFirebaseVault() {
     || typeof vault.signIn !== 'function'
     || typeof vault.signOut !== 'function'
     || typeof vault.loadMessages !== 'function'
+    || typeof vault.loadMessageState !== 'function'
     || typeof vault.saveMessages !== 'function'
+    || typeof vault.deleteMessage !== 'function'
     || typeof vault.getCurrentUser !== 'function'
+    || typeof vault.isAdmin !== 'function'
+    || typeof vault.validateMessage !== 'function'
     || typeof vault.whenAuthReady !== 'function'
   ) {
     throw new Error('Firebase setup is not loaded on this page. Open the latest deployed site or rebuild and serve the dist folder.');
   }
   return vault;
+}
+
+function areSameMonthsaryMessage(left, right) {
+  return left.num === right.num
+    && left.label === right.label
+    && left.date === right.date
+    && left.letter === right.letter;
+}
+
+async function migrateStoredMonthsaryMessages(vault, messages) {
+  const storageKey = 'CUSTOM_MONTHSARY_MESSAGES';
+  let storedValue;
+  try {
+    storedValue = localStorage.getItem(storageKey);
+  } catch (error) {
+    console.warn('Could not read legacy local-storage messages; they were retained.', error);
+    return messages;
+  }
+  if (storedValue === null) return messages;
+
+  let storedMessages;
+  try {
+    storedMessages = JSON.parse(storedValue);
+  } catch (error) {
+    console.warn('Legacy local-storage messages contain invalid JSON; they were retained.', error);
+    return messages;
+  }
+  if (!Array.isArray(storedMessages)) {
+    console.warn('Legacy local-storage messages are not an array; they were retained.');
+    return messages;
+  }
+
+  const messagesByNumber = new Map(messages.map(message => [message.num, message]));
+  const retainedMessages = [];
+  const issues = [];
+
+  for (const [index, legacyMessage] of storedMessages.entries()) {
+    const validation = vault.validateMessage(legacyMessage);
+    if (!validation.record) {
+      retainedMessages.push(legacyMessage);
+      issues.push({ index, reason: validation.reason });
+      continue;
+    }
+
+    const existing = messagesByNumber.get(validation.record.num);
+    if (existing) {
+      if (areSameMonthsaryMessage(existing, validation.record)) continue;
+      retainedMessages.push(legacyMessage);
+      issues.push({ index, reason: 'Conflicts with an existing Firebase message; retained locally.' });
+      continue;
+    }
+
+    try {
+      await vault.saveMessages([validation.record]);
+      messagesByNumber.set(validation.record.num, validation.record);
+    } catch (error) {
+      retainedMessages.push(legacyMessage);
+      issues.push({
+        index,
+        reason: error.message || 'Firebase write failed; retained locally.',
+      });
+    }
+  }
+
+  if (issues.length) {
+    console.warn('Some legacy local-storage messages were retained for admin review.', issues);
+  }
+
+  try {
+    if (retainedMessages.length === 0) {
+      localStorage.removeItem(storageKey);
+    } else if (retainedMessages.length !== storedMessages.length) {
+      localStorage.setItem(storageKey, JSON.stringify(retainedMessages));
+    }
+  } catch (error) {
+    console.warn('Could not update legacy local-storage messages; they were retained for retry.', error);
+  }
+
+  return Array.from(messagesByNumber.values()).sort((a, b) => a.num - b.num);
 }
 
 async function syncToCloud(messages) {
@@ -1560,21 +1688,17 @@ async function syncToCloud(messages) {
 async function fetchFromCloud() {
   try {
     const vault = getFirebaseVault();
-    let messages = await vault.loadMessages();
-    const user = vault.getCurrentUser();
+    const admin = vault.isAdmin();
+    const state = await vault.loadMessageState();
+    let messages = state.messages;
 
-    if (user) {
-      const storedMessages = JSON.parse(localStorage.getItem('CUSTOM_MONTHSARY_MESSAGES') || '[]');
-      const legacyMessages = Array.isArray(storedMessages) ? storedMessages : [];
-      const cloudNumbers = new Set(messages.map(message => message.num));
-      const missingLegacyMessages = legacyMessages.filter(message => !cloudNumbers.has(message.num));
-      if (missingLegacyMessages.length > 0) {
-        const merged = [...messages, ...missingLegacyMessages].sort((a, b) => a.num - b.num);
-        await vault.saveMessages(merged);
-        messages = await vault.loadMessages();
+    if (admin) {
+      if (state.invalidRecords.length) {
+        console.warn('Invalid Firebase monthsary records were skipped and preserved.', state.invalidRecords);
       }
-      localStorage.removeItem('CUSTOM_MONTHSARY_MESSAGES');
+      messages = await migrateStoredMonthsaryMessages(vault, messages);
     }
+
     customMonthsaryMessages = messages;
     initMonthsary();
     if (typeof initMonthsaryWalk === 'function') initMonthsaryWalk();
@@ -1647,14 +1771,14 @@ document.getElementById('secretMsgForm')?.addEventListener('submit', async e => 
   const date = document.getElementById('secretDate').value;
 
   if (!num || !label || !letter) return;
-  let user;
+  let vault;
   try {
-    user = getFirebaseVault().getCurrentUser();
+    vault = getFirebaseVault();
   } catch (error) {
     showSecretToast(error.message, true);
     return;
   }
-  if (!user) {
+  if (!vault.isAdmin()) {
     showSecretToast('Sign in with your Firebase admin account before saving.', true);
     return;
   }
@@ -1668,7 +1792,7 @@ document.getElementById('secretMsgForm')?.addEventListener('submit', async e => 
     custom.push(newMsg);
   }
   custom.sort((a, b) => a.num - b.num);
-  if (!await syncToCloud(custom)) return;
+  if (!await syncToCloud([newMsg])) return;
   customMonthsaryMessages = custom;
   initMonthsary();
   initMonthsaryWalk();

@@ -1,6 +1,6 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut } from 'firebase/auth';
-import { get, getDatabase, ref, remove, set } from 'firebase/database';
+import { get, getDatabase, ref, runTransaction, set } from 'firebase/database';
 
 const firebaseConfig = {
   apiKey: 'AIzaSyBQoCkJPESLciZ2k9joqbMJqb04SRr7S58',
@@ -12,6 +12,8 @@ const firebaseConfig = {
   appId: '1:1069675568854:web:8c69fe627cb648b97b7377',
 };
 
+const ADMIN_UID = 'wjsfADpmZKWg0X5WSCC3bpArxp63';
+
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const database = getDatabase(app);
@@ -19,6 +21,10 @@ let resolveAuthReady;
 const authReady = new Promise(resolve => {
   resolveAuthReady = resolve;
 });
+
+function isAdmin() {
+  return auth.currentUser?.uid === ADMIN_UID;
+}
 
 function getUnlockTimestamp(date) {
   const match = String(date).match(/^([A-Za-z]+)\s+(\d{1,2}),\s*(\d{4})$/);
@@ -41,6 +47,71 @@ function getUnlockTimestamp(date) {
   return timestamp;
 }
 
+function validateMessageRecord(message, { requireUnlockAt = true } = {}) {
+  const invalid = reason => ({ record: null, reason });
+  if (!message || typeof message !== 'object' || Array.isArray(message)) {
+    return invalid('Record must be an object.');
+  }
+
+  const allowedFields = ['num', 'date', 'label', 'letter', 'unlockAt'];
+  const requiredFields = requireUnlockAt
+    ? allowedFields
+    : ['num', 'date', 'label', 'letter'];
+  const fields = Object.keys(message);
+  if (
+    fields.some(field => !allowedFields.includes(field))
+    || requiredFields.some(field => !Object.prototype.hasOwnProperty.call(message, field))
+  ) {
+    return invalid('Record is missing required fields or contains unexpected fields.');
+  }
+
+  if (!Number.isInteger(message.num) || message.num < 1 || message.num > 120) {
+    return invalid('Monthsary number must be an integer from 1 to 120.');
+  }
+  if (typeof message.label !== 'string' || message.label.length < 1 || message.label.length > 100) {
+    return invalid('Label must contain 1-100 characters.');
+  }
+  if (typeof message.letter !== 'string' || message.letter.length < 1 || message.letter.length > 5000) {
+    return invalid('Letter must contain 1-5000 characters.');
+  }
+  if (typeof message.date !== 'string') {
+    return invalid('Date must be a valid calendar date.');
+  }
+
+  let unlockAt;
+  try {
+    unlockAt = getUnlockTimestamp(message.date);
+  } catch (error) {
+    if (error instanceof Error && error.message === 'Letter has an invalid unlock date.') {
+      return invalid('Date must be a valid calendar date.');
+    }
+    throw error;
+  }
+  if (!Number.isFinite(unlockAt) || unlockAt <= 0) {
+    return invalid('Date produces an invalid unlock timestamp.');
+  }
+
+  if (Object.prototype.hasOwnProperty.call(message, 'unlockAt')) {
+    if (!Number.isFinite(message.unlockAt) || message.unlockAt <= 0) {
+      return invalid('Unlock timestamp must be a positive number.');
+    }
+    if (message.unlockAt !== unlockAt) {
+      return invalid('Unlock timestamp does not match the date.');
+    }
+  }
+
+  return {
+    record: {
+      num: message.num,
+      label: message.label,
+      date: message.date,
+      letter: message.letter,
+      unlockAt,
+    },
+    reason: null,
+  };
+}
+
 function getLatestUnlockedNumber() {
   const manilaNow = new Date(Date.now() + 8 * 60 * 60 * 1000);
   const monthsSinceStart = (manilaNow.getUTCFullYear() - 2026) * 12
@@ -61,10 +132,7 @@ async function readMessageEntries(maxNumber, includeLegacyArray = false) {
       }),
     );
     snapshots.forEach(({ key, snapshot }) => {
-      const message = snapshot.val();
-      if (message && typeof message === 'object' && Number.isInteger(message.num)) {
-        entries.push({ key: String(key), message });
-      }
+      if (snapshot.exists()) entries.push({ key: String(key), message: snapshot.val() });
     });
   }
   return entries;
@@ -79,44 +147,107 @@ function preferCanonicalMessages(entries) {
   return Array.from(messages.values()).sort((a, b) => a.num - b.num);
 }
 
+async function loadMessageState() {
+  const admin = isAdmin();
+  const entries = await readMessageEntries(
+    admin ? 120 : getLatestUnlockedNumber(),
+    admin,
+  );
+  const validEntries = [];
+  const invalidRecords = [];
+
+  entries.forEach(({ key, message }) => {
+    const result = validateMessageRecord(message);
+    if (result.record) {
+      validEntries.push({ key, message: result.record });
+    } else if (admin) {
+      invalidRecords.push({ key, reason: result.reason });
+    }
+  });
+
+  return {
+    messages: preferCanonicalMessages(validEntries),
+    invalidRecords: admin ? invalidRecords : [],
+  };
+}
+
 window.firebaseVault = {
   getCurrentUser: () => auth.currentUser,
+  isAdmin: () => isAdmin(),
+  validateMessage: message => validateMessageRecord(message, { requireUnlockAt: false }),
   whenAuthReady: () => authReady,
   signIn: (email, password) => signInWithEmailAndPassword(auth, email, password),
   signOut: () => signOut(auth),
+  loadMessageState: () => loadMessageState(),
   async loadMessages() {
-    const isAdmin = Boolean(auth.currentUser);
-    const entries = await readMessageEntries(
-      isAdmin ? 120 : getLatestUnlockedNumber(),
-      isAdmin,
-    );
-    return preferCanonicalMessages(entries);
+    return (await loadMessageState()).messages;
   },
   async saveMessages(messages) {
-    if (!auth.currentUser) {
-      throw new Error('Sign in with your admin account before saving letters.');
+    if (!isAdmin()) {
+      throw new Error('Unauthorized: Admin access required.');
     }
 
-    const existing = await readMessageEntries(120, true);
+    if (!Array.isArray(messages)) {
+      throw new Error('Invalid monthsary data.');
+    }
+
     const prepared = messages.map(message => {
-      if (!Number.isInteger(message.num) || message.num < 1 || message.num > 120) {
-        throw new Error('Monthsary number must be between 1 and 120.');
-      }
-      return {
-        num: message.num,
-        label: message.label,
-        date: message.date,
-        letter: message.letter,
-        unlockAt: getUnlockTimestamp(message.date),
-      };
+      const result = validateMessageRecord(message, { requireUnlockAt: false });
+      if (!result.record) throw new Error(result.reason);
+      return result.record;
     });
     const desiredNumbers = new Set(prepared.map(message => message.num));
+    if (desiredNumbers.size !== prepared.length) {
+      throw new Error('Duplicate monthsary numbers are not allowed.');
+    }
+
+    const existingSnapshots = await Promise.all(
+      prepared.map(message => get(ref(database, `monthsaries/${message.num}`))),
+    );
+    existingSnapshots.forEach((snapshot, index) => {
+      if (!snapshot.exists()) return;
+
+      const result = validateMessageRecord(snapshot.val());
+      if (!result.record || result.record.num !== prepared[index].num) {
+        throw new Error(
+          `Cannot overwrite an invalid or conflicting record at monthsaries/${prepared[index].num}.`,
+        );
+      }
+    });
+
+    await Promise.all(
+      prepared.map(message =>
+        set(ref(database, `monthsaries/${message.num}`), message)
+      ),
+    );
+  },
+  async deleteMessage(num) {
+    if (!isAdmin()) {
+      throw new Error('Unauthorized: Admin access required.');
+    }
+
+    if (!Number.isInteger(num) || num < 1 || num > 120) {
+      throw new Error('Invalid monthsary number.');
+    }
+
+    const entries = await readMessageEntries(120, true);
+    const validLegacyEntries = entries.filter(({ key, message }) => {
+      if (key === String(num)) return false;
+      const result = validateMessageRecord(message);
+      return result.record?.num === num;
+    });
+
     await Promise.all([
-      ...prepared.map(message => set(ref(database, `monthsaries/${message.num}`), message)),
-      ...existing
-        .filter(({ key, message }) =>
-          !desiredNumbers.has(message.num) || key !== String(message.num))
-        .map(({ key }) => remove(ref(database, `monthsaries/${key}`))),
+      ...validLegacyEntries.map(({ key }) =>
+        runTransaction(ref(database, `monthsaries/${key}`), current => {
+          const result = validateMessageRecord(current);
+          return result.record?.num === num ? null : undefined;
+        }),
+      ),
+      runTransaction(ref(database, `monthsaries/${num}`), current => {
+        const result = validateMessageRecord(current);
+        return result.record?.num === num ? null : undefined;
+      }),
     ]);
   },
 };
