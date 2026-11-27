@@ -237,18 +237,29 @@ window.firebaseVault = {
       return result.record?.num === num;
     });
 
-    await Promise.all([
-      ...validLegacyEntries.map(({ key }) =>
-        runTransaction(ref(database, `monthsaries/${key}`), current => {
+    const transactionPaths = [
+      ...validLegacyEntries.map(({ key }) => `monthsaries/${key}`),
+      `monthsaries/${num}`,
+    ];
+    const transactionResults = await Promise.all(
+      transactionPaths.map(path =>
+        runTransaction(ref(database, path), current => {
           const result = validateMessageRecord(current);
           return result.record?.num === num ? null : undefined;
         }),
       ),
-      runTransaction(ref(database, `monthsaries/${num}`), current => {
-        const result = validateMessageRecord(current);
-        return result.record?.num === num ? null : undefined;
-      }),
-    ]);
+    );
+
+    transactionResults.forEach((result, index) => {
+      const snapshot = result.snapshot;
+      const numberSnapshot = snapshot.child('num');
+      console.info('[firebaseVault.deleteMessage] transaction result', {
+        path: transactionPaths[index],
+        committed: result.committed,
+        exists: snapshot.exists(),
+        ...(numberSnapshot.exists() ? { num: numberSnapshot.val() } : {}),
+      });
+    });
   },
 };
 
