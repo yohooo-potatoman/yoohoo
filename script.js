@@ -1560,7 +1560,9 @@ async function deleteSecretLetter(num) {
   if (!confirm(`Delete custom letter for ${ordinalSuffix(num)} Monthsary?`)) return;
 
   try {
-    await getFirebaseVault().deleteMessage(num);
+    const vault = getFirebaseVault();
+    await vault.deleteMessage(num);
+    const localStorageCleaned = removeStoredMonthsaryMessages(vault, num);
 
     customMonthsaryMessages = customMonthsaryMessages.filter(
       message => message.num !== num,
@@ -1568,10 +1570,54 @@ async function deleteSecretLetter(num) {
     initMonthsary();
     initMonthsaryWalk();
     renderSecretLettersList();
-    showSecretToast(`Deleted ${ordinalSuffix(num)} Monthsary.`);
+    showSecretToast(
+      localStorageCleaned
+        ? `Deleted ${ordinalSuffix(num)} Monthsary.`
+        : 'Deleted from Firebase, but could not clear the browser copy. It may return after reloading.',
+      !localStorageCleaned,
+    );
   } catch (error) {
     console.error('Failed to delete monthsary:', error);
     showSecretToast(error.message || 'Failed to delete letter. Please try again.', true);
+  }
+}
+
+function removeStoredMonthsaryMessages(vault, num) {
+  const storageKey = 'CUSTOM_MONTHSARY_MESSAGES';
+  let storedValue;
+  try {
+    storedValue = localStorage.getItem(storageKey);
+  } catch (error) {
+    console.error('Could not read browser-stored monthsary messages after deletion.', error);
+    return false;
+  }
+  if (storedValue === null) return true;
+
+  let storedMessages;
+  try {
+    storedMessages = JSON.parse(storedValue);
+  } catch (error) {
+    console.warn('Browser-stored monthsary data is malformed and was preserved.', error);
+    return true;
+  }
+  if (!Array.isArray(storedMessages)) return true;
+
+  const retainedMessages = storedMessages.filter(message => {
+    const result = vault.validateMessage(message);
+    return !result.record || result.record.num !== num;
+  });
+  if (retainedMessages.length === storedMessages.length) return true;
+
+  try {
+    if (retainedMessages.length) {
+      localStorage.setItem(storageKey, JSON.stringify(retainedMessages));
+    } else {
+      localStorage.removeItem(storageKey);
+    }
+    return true;
+  } catch (error) {
+    console.error('Could not clear the deleted monthsary from browser storage.', error);
+    return false;
   }
 }
 
