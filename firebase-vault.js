@@ -244,6 +244,8 @@ window.firebaseVault = {
     const transactionResults = await Promise.all(
       transactionPaths.map(path =>
         runTransaction(ref(database, path), current => {
+          if (current === null) return null;
+
           const result = validateMessageRecord(current);
           return result.record?.num === num ? null : undefined;
         }),
