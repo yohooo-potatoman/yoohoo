@@ -151,10 +151,12 @@ const REDUCED_MOTION = window.matchMedia('(prefers-reduced-motion: reduce)').mat
 
 /* ══════════════════════════════════════════════════════════
    PARTICLE SYSTEM (Canvas)
-   Throttled on low-end devices (≤4 logical cores → 25 particles)
+   Device-aware baseline count; Christmas snowfall scales modestly
 ══════════════════════════════════════════════════════════ */
 const canvas = document.getElementById('bgCanvas');
 const ctx    = canvas.getContext('2d');
+const CHRISTMAS_SEASON = new Date().getMonth() === 11;
+document.body.classList.toggle('christmas-season', CHRISTMAS_SEASON);
 
 let particles = [];
 
@@ -179,8 +181,9 @@ const handleResize = debounce(() => {
 }, 200);
 window.addEventListener('resize', handleResize);
 
+const BASE_PARTICLE_COUNT = (navigator.hardwareConcurrency || 4) <= 4 ? 25 : 55;
 const PARTICLE_COUNT = REDUCED_MOTION ? 0
-  : ((navigator.hardwareConcurrency || 4) <= 4 ? 25 : 55);
+  : CHRISTMAS_SEASON ? Math.round(BASE_PARTICLE_COUNT * 1.4) : BASE_PARTICLE_COUNT;
 
 class Particle {
   constructor(init = false) {
@@ -188,12 +191,11 @@ class Particle {
   }
   reset(init = false) {
     this.x     = Math.random() * canvas.width;
-    this.y     = init ? Math.random() * canvas.height : canvas.height + 10;
-    this.r     = Math.random() * 3 + 1.5;
-    this.vy    = -(Math.random() * 0.35 + 0.12);
-    this.vx    = (Math.random() - 0.5) * 0.2;
-    this.alpha = Math.random() * 0.3 + 0.08;
-    // Soft greens
+    this.y     = init ? Math.random() * canvas.height : CHRISTMAS_SEASON ? -10 : canvas.height + 10;
+    this.r     = CHRISTMAS_SEASON ? Math.random() * 2 + 1.5 : Math.random() * 3 + 1.5;
+    this.vy    = CHRISTMAS_SEASON ? Math.random() * 0.8 + 0.45 : -(Math.random() * 0.35 + 0.12);
+    this.vx    = (Math.random() - 0.5) * (CHRISTMAS_SEASON ? 0.45 : 0.2);
+    this.alpha = CHRISTMAS_SEASON ? Math.random() * 0.32 + 0.58 : Math.random() * 0.3 + 0.08;
     const hues = [75, 85, 65, 95, 105];
     this.hue   = hues[Math.floor(Math.random() * hues.length)];
     this.sat   = Math.random() * 30 + 40;
@@ -205,13 +207,20 @@ class Particle {
     this.wobble += this.wobbleSpeed;
     this.x += this.vx + Math.sin(this.wobble) * 0.25;
     this.y += this.vy;
-    if (this.y < -20) this.reset(false);
+    if (CHRISTMAS_SEASON ? this.y > canvas.height + 20 : this.y < -20) this.reset(false);
   }
   draw() {
     ctx.beginPath();
     ctx.arc(this.x, this.y, this.r, 0, Math.PI * 2);
-    ctx.fillStyle = `hsla(${this.hue}, ${this.sat}%, ${this.lum}%, ${this.alpha})`;
+    ctx.fillStyle = CHRISTMAS_SEASON
+      ? `rgba(255, 255, 255, ${this.alpha})`
+      : `hsla(${this.hue}, ${this.sat}%, ${this.lum}%, ${this.alpha})`;
     ctx.fill();
+    if (CHRISTMAS_SEASON) {
+      ctx.strokeStyle = `rgba(170, 197, 222, ${this.alpha * 0.65})`;
+      ctx.lineWidth = 0.85;
+      ctx.stroke();
+    }
   }
 }
 

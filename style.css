@@ -2026,6 +2026,27 @@ body {
   transition: left 0.8s cubic-bezier(0.25, 1, 0.5, 1), right 0.8s cubic-bezier(0.25, 1, 0.5, 1), transform 0.3s ease;
 }
 
+body.christmas-season .mw-char::before {
+  content: '';
+  position: absolute;
+  z-index: 3;
+  top: -9px;
+  left: 50%;
+  width: 22px;
+  height: 17px;
+  transform: translateX(-50%) rotate(-12deg);
+  background:
+    radial-gradient(circle at 73% 10%, #fff 0 2.5px, transparent 2.8px),
+    linear-gradient(to bottom, #d9415f 0 70%, #fff 70% 100%);
+  clip-path: polygon(0 100%, 100% 100%, 73% 8%);
+  filter: drop-shadow(0 1px 2px rgba(89, 39, 60, 0.28));
+  pointer-events: none;
+}
+
+body.christmas-season .mw-her::before {
+  transform: translateX(-50%) rotate(12deg);
+}
+
 .mw-img {
   width: 100%;
   height: auto;
@@ -2129,6 +2150,11 @@ body {
   }
   .mw-char {
     width: 28px;
+  }
+  body.christmas-season .mw-char::before {
+    width: 18px;
+    height: 14px;
+    top: -7px;
   }
   .mw-heart {
     bottom: 44px;
