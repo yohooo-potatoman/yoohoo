@@ -1475,9 +1475,9 @@ function showSecretToast(msg, isError = false) {
   if (!toast) return;
   toast.textContent = msg;
   toast.style.display = 'block';
-  toast.style.background = isError ? '#fde8e8' : '#e8f5e1';
-  toast.style.borderColor = isError ? '#f8b4b4' : '#b7e0a8';
-  toast.style.color = isError ? '#9b1c1c' : '#2e5a1e';
+  toast.style.background = isError ? '#fde8e8' : '#fdebf3';
+  toast.style.borderColor = isError ? '#f8b4b4' : '#f1bfd3';
+  toast.style.color = isError ? '#9b1c1c' : '#93436a';
   setTimeout(() => { toast.style.display = 'none'; }, 4000);
 }
 
