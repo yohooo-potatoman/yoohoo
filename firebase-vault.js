@@ -241,7 +241,7 @@ window.firebaseVault = {
       ...validLegacyEntries.map(({ key }) => `monthsaries/${key}`),
       `monthsaries/${num}`,
     ];
-    const transactionResults = await Promise.all(
+    const transactionOutcomes = await Promise.allSettled(
       transactionPaths.map(path =>
         runTransaction(ref(database, path), current => {
           if (current === null) return null;
@@ -252,16 +252,24 @@ window.firebaseVault = {
       ),
     );
 
-    transactionResults.forEach((result, index) => {
-      const snapshot = result.snapshot;
-      const numberSnapshot = snapshot.child('num');
-      console.info('[firebaseVault.deleteMessage] transaction result', {
-        path: transactionPaths[index],
-        committed: result.committed,
-        exists: snapshot.exists(),
-        ...(numberSnapshot.exists() ? { num: numberSnapshot.val() } : {}),
-      });
+    const failures = transactionOutcomes.flatMap((outcome, index) => {
+      const path = transactionPaths[index];
+      if (outcome.status === 'rejected') {
+        const reason = outcome.reason instanceof Error
+          ? outcome.reason.message
+          : String(outcome.reason);
+        return [`${path} (${reason})`];
+      }
+      return outcome.value.committed === true
+        ? []
+        : [`${path} (transaction did not commit)`];
     });
+
+    if (failures.length) {
+      throw new Error(
+        `Failed to delete record(s) at ${failures.join(', ')}. Partial deletion may have occurred; retry the operation to remove remaining valid records.`,
+      );
+    }
   },
 };
 
