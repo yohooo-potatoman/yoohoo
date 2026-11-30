@@ -183,7 +183,7 @@ window.addEventListener('resize', handleResize);
 
 const BASE_PARTICLE_COUNT = (navigator.hardwareConcurrency || 4) <= 4 ? 25 : 55;
 const PARTICLE_COUNT = REDUCED_MOTION ? 0
-  : CHRISTMAS_SEASON ? Math.round(BASE_PARTICLE_COUNT * 1.4) : BASE_PARTICLE_COUNT;
+  : CHRISTMAS_SEASON ? Math.round(BASE_PARTICLE_COUNT * 1.4) : 0;
 
 class Particle {
   constructor(init = false) {
@@ -195,7 +195,7 @@ class Particle {
     this.r     = CHRISTMAS_SEASON ? Math.random() * 2 + 1.5 : Math.random() * 3 + 1.5;
     this.vy    = CHRISTMAS_SEASON ? Math.random() * 0.8 + 0.45 : -(Math.random() * 0.35 + 0.12);
     this.vx    = (Math.random() - 0.5) * (CHRISTMAS_SEASON ? 0.45 : 0.2);
-    this.alpha = CHRISTMAS_SEASON ? Math.random() * 0.32 + 0.58 : Math.random() * 0.3 + 0.08;
+    this.alpha = Math.random() * 0.32 + 0.58;
     const hues = [75, 85, 65, 95, 105];
     this.hue   = hues[Math.floor(Math.random() * hues.length)];
     this.sat   = Math.random() * 30 + 40;
@@ -830,14 +830,28 @@ function spawnFloatingReason() {
   el.className = 'floating-reason';
   el.textContent = reason;
   
-  // Random horizontal position, keeping it mostly away from edges
-  el.style.left = `${Math.random() * 60 + 20}vw`; 
+  const isMobile = window.matchMedia('(max-width: 700px)').matches;
+  if (!isMobile) el.style.left = `${Math.random() * 60 + 20}vw`;
   
   // Random duration between 15 and 25 seconds
   const dur = Math.random() * 10 + 15; 
   el.style.animationDuration = `${dur}s`;
 
   document.getElementById('desktop').appendChild(el);
+  if (isMobile) {
+    const margin = 12;
+    const maxOffset = Math.max(margin, window.innerWidth - el.offsetWidth - margin);
+    const offset = margin + Math.random() * (maxOffset - margin);
+    if (Math.random() < 0.5) {
+      el.style.left = `${offset}px`;
+      el.style.right = 'auto';
+      el.style.textAlign = 'left';
+    } else {
+      el.style.left = 'auto';
+      el.style.right = `${offset}px`;
+      el.style.textAlign = 'right';
+    }
+  }
 
   setTimeout(() => {
     el.remove();
